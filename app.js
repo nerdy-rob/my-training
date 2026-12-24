@@ -13,6 +13,7 @@ function normalise(d){
   d = isObj(d) ? d : {};
   ["logs","sess","swap","extras","settings"].forEach(k => { if (!isObj(d[k])) d[k] = {}; });
   if (!isObj(d.plan)) d.plan = {};
+  if (!isObj(d.prev) || !isObj(d.prev.plan) || !isObj(d.prev.plan.workouts)) delete d.prev;
   d.plan.ex = Object.assign(clone(DEFAULT_EX), isObj(d.plan.ex) ? d.plan.ex : {});
   if (!isObj(d.plan.workouts)) d.plan.workouts = clone(DEFAULT_WORKOUTS);
   if (!Array.isArray(d.plan.week) || d.plan.week.length !== 7) d.plan.week = DEFAULT_WEEK.slice();
@@ -62,7 +63,8 @@ function blockWeek(date){
   const w = Math.round((parseIso(mondayOf(date)) - parseIso(blockStart())) / 604800000);
   return ((w % BLOCK_WEEKS) + BLOCK_WEEKS) % BLOCK_WEEKS + 1;
 }
-const pastSess = date => date < todayIso() ? DB.sess[date] : null;
+/* The saved shape of a past workout, or of today's if the plan was changed after it was started */
+const pastSess = date => { const s = DB.sess[date]; return s && (date < todayIso() || s.keep) ? s : null; };
 const isDeload = date => { const s = pastSess(date); return s ? !!s.deload : blockWeek(date) === BLOCK_WEEKS; };
 function blockInfo(date){
   const week = blockWeek(date), rir = RIR_BY_WEEK[week-1];
@@ -99,10 +101,11 @@ function buildEX(){
 /* ===================== WHAT'S ON FOR A DAY ===================== */
 function sessionFor(date){
   const s = pastSess(date);
-  const w = s ? s.w : DB.swap[date] || DB.plan.week[parseIso(date).getDay()];
+  const known = k => DB.plan.workouts[k] || OFFDAYS[k];
+  const w = s ? s.w : known(DB.swap[date]) ? DB.swap[date] : DB.plan.week[parseIso(date).getDay()];
   const wo = DB.plan.workouts[w];
   if (s) return {w, type:s.name || (wo ? wo.name : "Workout"), ex:s.ex.filter(id => EX[id]), finisher:wo ? wo.finisher : ""};
-  if (wo) return {w, type:wo.name, ex:wo.ex, finisher:wo.finisher || ""};
+  if (wo) return {w, type:wo.name, ex:wo.ex, finisher:wo.finisher || "", note:"No exercises here yet. Add some on the Plan tab."};
   const off = OFFDAYS[w] || OFFDAYS.rest;
   return {w: OFFDAYS[w] ? w : "rest", type:off.name, ex:[], note:off.note};
 }
@@ -227,6 +230,8 @@ function renderToday(){
     });
     h += `</div>`;
     if (ses.finisher) h += `<details open><summary>Mobility finisher</summary><p class="muted" style="margin:6px 0">${esc(ses.finisher)}</p>${chk("finisher","Finisher done")}</details>`;
+  } else if (DB.plan.workouts[ses.w]){
+    h += `</div><p style="margin:8px 0 4px">${esc(ses.note)}</p>`;
   } else {
     const nx = nextWorkout(viewDate);
     h += `</div><p style="margin:8px 0 4px">${esc(ses.note)}</p><p class="muted" style="margin:4px 0 8px">${esc(MOBILITY_FLOW)}</p>${chk("walk","Walk done")}${chk("flow","Mobility flow done")}`;
@@ -380,22 +385,30 @@ function chart(rows, key){
 function renderPlan(){
   $("#title").textContent = "Plan"; $("#subtitle").textContent = "Change days, exercises, sets and reps";
   const bi = blockInfo(todayIso());
-  let h = `<div class="card"><h2>Your week</h2>${[1,2,3,4,5,6,0].map(d => `<div class="weekrow"><label for="wk${d}">${DAYNAMES[d].slice(0,3)}</label><select id="wk${d}" data-week="${d}">${kindOptions(DB.plan.week[d])}</select></div>`).join("")}</div>`;
+  let h = `<div class="card"><h2>Create a 5-day plan</h2><p class="muted small" style="margin:4px 0 0">Choose a goal and get a full week built from the exercises here, or start with empty days.</p>
+    <button class="btn wide" data-act="create">Create a plan</button>${DB.prev ? `<button class="btn ghost wide" data-act="undoplan">Go back to the previous plan</button>` : ""}</div>
+    <div class="card"><h2>Your week</h2>${[1,2,3,4,5,6,0].map(d => `<div class="weekrow"><label for="wk${d}">${DAYNAMES[d].slice(0,3)}</label><select id="wk${d}" data-week="${d}">${kindOptions(DB.plan.week[d])}</select></div>`).join("")}</div>`;
   Object.entries(DB.plan.workouts).forEach(([wid, w]) => {
-    h += `<div class="card"><h2>${esc(w.name)}</h2>${w.ex.map(id => `<button class="item" data-edit="${esc(id)}" data-w="${esc(wid)}"><span class="g">${esc(shortName(EX[id].name))}<small>${EX[id].rounds ? EX[id].baseSets + " rounds" : EX[id].baseSets + " × " + esc(EX[id].reps)}</small></span><span class="chev">Edit ›</span></button>`).join("")}
+    h += `<div class="card"><div class="row"><h2 style="flex:1">${esc(w.name)}</h2><button class="demo" style="background:none" data-wedit="${esc(wid)}" aria-label="Edit ${esc(w.name)}">Edit day</button></div>${w.ex.map(id => `<button class="item" data-edit="${esc(id)}" data-w="${esc(wid)}"><span class="g">${esc(shortName(EX[id].name))}<small>${EX[id].rounds ? EX[id].baseSets + " rounds" : EX[id].baseSets + " × " + esc(EX[id].reps)}</small></span><span class="chev">Edit ›</span></button>`).join("")}
       <button class="btn ghost wide" data-add="${esc(wid)}">Add an exercise</button></div>`;
   });
-  h += `<div class="card"><h2>Training block</h2><div class="block-note" style="margin-top:4px">${bi.line}</div>
+  h += `<button class="btn ghost wide" data-act="addworkout" style="margin:0 0 12px">Add another workout</button><div class="card"><h2>Training block</h2><div class="block-note" style="margin-top:4px">${bi.line}</div>
     <div class="row" style="margin-top:12px"><button class="btn ghost" data-blk="-1" aria-label="Earlier week">‹</button><div style="flex:1;text-align:center" class="muted small">Move to a different week, for example after a holiday</div><button class="btn ghost" data-blk="1" aria-label="Later week">›</button></div></div>`;
   $("#main").innerHTML = h;
 }
-let sheet = null; // {kind:"edit"|"pick"|"new", w, id, swap}
+let sheet = null; // {kind:"edit"|"pick"|"new"|"workout"|"create", w, id, swap}
 function closeSheet(){ const s = $("#sheet"); if (s) s.remove(); sheet = null; document.body.style.overflow = ""; }
 function openSheet(s){
   closeSheet(); sheet = s;
   const w = DB.plan.workouts[s.w];
   let h = "";
-  if (s.kind === "pick"){
+  if (s.kind === "create") h = creatorHtml(s);
+  else if (s.kind === "workout"){
+    h = `<h2>${w ? "Edit workout" : "New workout"}</h2><label class="lbl" for="wName">Name</label><input class="txt" id="wName" maxlength="60" value="${esc(w ? w.name : "")}">
+      <label class="lbl" for="wFin">Finisher or notes (optional)</label><textarea class="txt" id="wFin" maxlength="600">${esc(w ? w.finisher || "" : "")}</textarea>
+      <button class="btn wide" data-s="wsave">Save</button>${w ? `<button class="btn danger wide" data-s="wdelete">Delete this workout</button><p class="muted small">Its days become rest days. Everything already logged is kept.</p>` : `<p class="muted small">Then add exercises to it and choose its day under Your week.</p>`}`;
+  }
+  else if (s.kind === "pick"){
     const free = Object.keys(EX).filter(id => !w.ex.includes(id));
     h = `<h2>${s.swap ? "Swap " + esc(shortName(EX[s.swap].name)) + " for" : "Add to " + esc(w.name)}</h2><button class="btn wide" data-s="new" style="margin-bottom:12px">Create a new exercise</button>
       ${free.map(id => `<button class="item" data-pick="${esc(id)}"><span class="g">${esc(EX[id].name)}<small>${EX[id].baseSets} × ${esc(EX[id].reps)}</small></span></button>`).join("")}`;
@@ -409,6 +422,8 @@ function openSheet(s){
       + sel("fLoad","Weight",e.load,[["each","A dumbbell in each hand"],["one","One dumbbell"],["bw","Bodyweight only"]])
       + sel("fPer","Done on",e.per,[["","Both sides together"],["leg","Each leg"],["arm","Each arm"],["side","Each side"]]);
     h += `<button class="btn wide" data-s="save" style="margin-top:18px">Save</button>`;
+    const also = Object.entries(DB.plan.workouts).filter(([k,o]) => k !== s.w && s.id && o.ex.includes(s.id)).map(([,o]) => o.name);
+    if (also.length) h += `<p class="muted small">Also in ${esc(also.join(", "))}. Changes apply there too.</p>`;
     if (s.kind === "edit") h += `<div class="two"><button class="btn ghost wide" data-s="up">Move up</button><button class="btn ghost wide" data-s="down">Move down</button></div><button class="btn ghost wide" data-s="swap">Swap for another</button><button class="btn danger wide" data-s="remove">Remove from this workout</button><p class="muted small">Removing or swapping keeps everything already logged.</p>`;
   }
   const el = document.createElement("div"); el.id = "sheet"; el.className = "sheet-wrap";
@@ -422,15 +437,26 @@ function placeEx(id){
 }
 function onSheet(ev){
   if (ev.target.id === "sheet") return closeSheet();
+  if (creatorTap(ev.target)) return;
   const p = ev.target.closest("[data-pick]");
   if (p){ placeEx(p.dataset.pick); return planSaved("Plan updated"); }
   const b = ev.target.closest("[data-s]"); if (!b) return;
-  const s = sheet, l = DB.plan.workouts[s.w].ex, a = b.dataset.s, i = l.indexOf(s.id);
+  const s = sheet, l = (DB.plan.workouts[s.w] || {ex:[]}).ex, a = b.dataset.s, i = l.indexOf(s.id);
   if (a === "cancel") closeSheet();
+  else if (a === "wsave"){
+    const name = $("#wName").value.trim(), finisher = $("#wFin").value.trim(); if (!name) return toast("Give it a name");
+    if (s.w) Object.assign(DB.plan.workouts[s.w], {name, finisher}); else DB.plan.workouts["w" + Date.now()] = {name, finisher, ex:[]};
+    planSaved("Saved");
+  }
+  else if (a === "wdelete"){
+    if (!confirm("Delete " + DB.plan.workouts[s.w].name + " from the plan?")) return;
+    const t = todayIso(); if (DB.sess[t] && DB.sess[t].w === s.w && DB.sess[t].ex.some(id => doneSets(t, id).length)) DB.sess[t].keep = true;
+    delete DB.plan.workouts[s.w]; DB.plan.week = DB.plan.week.map(k => k === s.w ? "rest" : k); planSaved("Deleted");
+  }
   else if (a === "new") openSheet({kind:"new", w:s.w, swap:s.swap});
   else if (a === "swap") openSheet({kind:"pick", w:s.w, swap:s.id});
   else if (a === "up" || a === "down"){ const j = i + (a === "up" ? -1 : 1); if (j < 0 || j >= l.length) return toast(a === "up" ? "Already first" : "Already last"); [l[i], l[j]] = [l[j], l[i]]; planSaved("Moved"); }
-  else if (a === "remove"){ if (l.length === 1) return toast("A workout needs at least one exercise"); l.splice(i, 1); planSaved("Removed"); }
+  else if (a === "remove"){ l.splice(i, 1); planSaved("Removed"); }
   else if (a === "save"){
     const e = s.kind === "new" ? {q:""} : clone(DB.plan.ex[s.id]);
     const val = id => $("#"+id) ? $("#"+id).value.trim() : null;
@@ -443,7 +469,7 @@ function onSheet(ev){
     planSaved("Saved");
   }
 }
-function planSaved(msg){ buildEX(); if (save()) toast(msg); closeSheet(); renderPlan(); }
+function planSaved(msg){ const y = scrollY; buildEX(); if (save()) toast(msg); closeSheet(); renderPlan(); scrollTo(0, y); }
 
 /* ===================== MORE ===================== */
 function renderMore(){
@@ -459,7 +485,7 @@ function renderMore(){
     <li>Lift in about 1 second, lower in about 3.</li><li>Rest 60–90 seconds between sets, 2 minutes after the big lifts.</li><li>Stop if something hurts, and get it checked if it keeps hurting.</li></ul></div>
   <div class="card"><h2>Backup</h2><div class="muted small">${esc(backupStatus())}</div><div class="row" style="margin-top:10px"><button class="btn" data-act="backup" style="flex:1">Save backup</button><button class="btn ghost" data-act="restore" style="flex:1">Restore</button></div></div>
   <div class="card"><h2>Mobility demos</h2>${MOBILITY_LINKS.map(([n,q]) => `<a class="link" target="_blank" rel="noopener" href="${YT(q)}"><span>${esc(n)}</span><span class="go">Demo ▶</span></a>`).join("")}</div>
-  <p class="muted small" style="text-align:center">Version 1.0 · your data stays on this phone</p>`;
+  <p class="muted small" style="text-align:center">Version 1.1 · your data stays on this phone</p>`;
 }
 
 /* ===================== BACKUP ===================== */
@@ -512,6 +538,10 @@ $("#main").addEventListener("click", e => {
   else if (d.act === "backup") saveBackup();
   else if (d.act === "restore") restoreBackup();
   else if (d.act === "progback"){ progEx = null; render(); }
+  else if (d.act === "create") openSheet({kind:"create", step:1, days:[1,2,4,5,6], size:"full"});
+  else if (d.act === "undoplan"){ if (confirm("Go back to the plan you had before? Everything logged is kept.")){ undoPlan(); planSaved("Previous plan restored"); scrollTo(0, 0); } }
+  else if (d.act === "addworkout") openSheet({kind:"workout"});
+  else if (d.wedit) openSheet({kind:"workout", w:d.wedit});
   else if (d.prog){ progEx = d.prog; render(); }
   else if (d.metric){ progMetric = d.metric; renderProgress(); }
   else if (d.day){ viewDate = d.day; tab = "today"; render(); }

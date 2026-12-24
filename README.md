@@ -4,6 +4,7 @@ An iPhone strength-training log, built as a Home Screen web app. It uses the tra
 
 - `data.js`: the starting plan (exercises, workouts, week)
 - `app.js`: storage, progression rules, and the Today, Progress, Plan and More tabs
+- `creator.js`: 5-day plan creator, with the goals and their workouts
 - `coach.js`: guided workout with tempo, voice and rest timers
 - `sw.js`: offline copy. **Change `VERSION` (and the version on the More tab) with every release**, or phones keep the old files.
 

@@ -216,3 +216,10 @@ select,.txt{width:100%;height:44px;border:1px solid var(--line);border-radius:10
 ol.steps{padding-left:22px;margin:8px 0 0}ol.steps li{margin:6px 0}
 :focus-visible{outline:2px solid var(--yellow);outline-offset:2px}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+.chips{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.chips button{height:44px;border-radius:10px;border:1px solid var(--line);background:var(--card-2);color:var(--muted);font-size:15px;font-weight:600}
+.chips button.on{border-color:var(--brand);background:var(--brand-soft);color:var(--ink)}
+.day5{border-top:1px solid var(--line);padding:10px 0;margin-top:10px;font-size:14px}
+.day5 div{display:flex;justify-content:space-between;gap:12px;margin-top:4px}
+.day5 div span:last-child{flex:none}
+textarea.txt{height:auto;min-height:96px;padding:10px;line-height:1.4}
