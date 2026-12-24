@@ -8,11 +8,13 @@ let DB, EX = {};
    DB.sess[date]  = what the workout looked like that day {w, ex, sets, deload}, so later plan edits don't rewrite history
    DB.swap[date]  = a different workout chosen for that day
    DB.extras[date] = {warmup, finisher, walk, flow}
+   DB.swims = list of swims, see swim.js
    DB.plan = {ex, workouts, week} */
 function normalise(d){
   d = isObj(d) ? d : {};
   ["logs","sess","swap","extras","settings"].forEach(k => { if (!isObj(d[k])) d[k] = {}; });
   if (!isObj(d.plan)) d.plan = {};
+  d.swims = cleanSwims(d.swims);
   if (!isObj(d.prev) || !isObj(d.prev.plan) || !isObj(d.prev.plan.workouts)) delete d.prev;
   d.plan.ex = Object.assign(clone(DEFAULT_EX), isObj(d.plan.ex) ? d.plan.ex : {});
   if (!isObj(d.plan.workouts)) d.plan.workouts = clone(DEFAULT_WORKOUTS);
@@ -234,10 +236,11 @@ function renderToday(){
     h += `</div><p style="margin:8px 0 4px">${esc(ses.note)}</p>`;
   } else {
     const nx = nextWorkout(viewDate);
-    h += `</div><p style="margin:8px 0 4px">${esc(ses.note)}</p><p class="muted" style="margin:4px 0 8px">${esc(MOBILITY_FLOW)}</p>${chk("walk","Walk done")}${chk("flow","Mobility flow done")}`;
+    h += `</div><p style="margin:8px 0 4px">${esc(ses.note)}</p><p class="muted" style="margin:4px 0 8px">${esc(MOBILITY_FLOW)}</p>${ses.w === "swim" ? "" : chk("walk","Walk done")}${chk("flow","Mobility flow done")}`;
     if (nx) h += `<div class="block-note">Next workout: <b>${esc(nx)}</b></div>`;
   }
   h += `</div>`;
+  h = swimCard(viewDate) + h;
   if (!pastSess(viewDate)) h += `<div class="card"><label class="lbl" style="margin-top:0" for="swap">Want to do something else this day?</label><select id="swap">${kindOptions(ses.w)}</select></div>`;
   $("#main").innerHTML = h;
 }
@@ -307,11 +310,12 @@ function countPBs(since){
   return n;
 }
 function renderProgress(){
+  if (progEx === "swim") return renderSwims();
   if (progEx && EX[progEx]) return renderExercise(progEx);
   $("#title").textContent = "Progress"; $("#subtitle").textContent = "Tap an exercise to see how it's changed";
   const t = todayIso(), dates = loggedDates(), mon = mondayOf(t), planned = DB.plan.week.filter(k => DB.plan.workouts[k]).length;
   const wk = dates.filter(d => d >= mon && d <= t).length;
-  let h = `<div class="card"><h2>Overview</h2><div class="stats three"><div><b>${wk}/${planned}</b><span class="muted small">workouts this week</span></div><div><b>${dates.length}</b><span class="muted small">workouts in total</span></div><div><b>${countPBs(addDays(t,-30))}</b><span class="muted small">bests in 30 days</span></div></div></div>`;
+  let h = `<div class="card"><h2>Overview</h2><div class="stats three"><div><b>${wk}/${planned}</b><span class="muted small">workouts this week</span></div><div><b>${dates.length}</b><span class="muted small">workouts in total</span></div><div><b>${countPBs(addDays(t,-30))}</b><span class="muted small">bests in 30 days</span></div></div></div>` + swimSummary();
   const placed = new Set();
   const group = (name, ids) => {
     const items = ids.filter(id => EX[id] && !EX[id].rounds && !placed.has(id)).map(id => {
@@ -346,7 +350,10 @@ function renderExercise(id){
   if (sug) h += `<div class="card"><h2>Next time</h2><p style="margin:4px 0">${esc(sug.msg)}</p></div>`;
   h += `<div class="card"><h2>Every session</h2><table class="hist">${rows.slice().reverse().map(r => `<tr><td>${fmtDate(r.d)}${r === best && rows.length > 1 ? " 🏆" : ""}</td><td>${esc(setsText(r.sets, weighted, e.unit))}</td></tr>`).join("")}</table></div>`;
   $("#main").innerHTML = h;
-  chartPts.unit = u; readout(chartPts.length-1);
+  chartTouch(u);
+}
+function chartTouch(unit, fmt){
+  chartPts.unit = unit; chartPts.fmt = fmt || fmtNum; readout(chartPts.length-1);
   const svg = $(".chart");
   const move = ev => { const b = svg.getBoundingClientRect(), px = (ev.clientX - b.left) * 340 / b.width; let bi = 0; chartPts.forEach((p,i) => { if (Math.abs(p.x-px) < Math.abs(chartPts[bi].x-px)) bi = i; }); readout(bi); };
   svg.addEventListener("pointerdown", move); svg.addEventListener("pointermove", move);
@@ -359,10 +366,10 @@ function setsText(sets, weighted, unit){
 }
 function readout(i){
   const p = chartPts[i], r = $("#readout"); if (!p || !r) return;
-  r.innerHTML = `<b style="color:var(--ink)">${fmtNum(p.v)} ${esc(chartPts.unit)}</b> · ${fmtDate(p.d)}`;
+  r.innerHTML = `<b style="color:var(--ink)">${chartPts.fmt(p.v)} ${esc(chartPts.unit)}</b> · ${fmtDate(p.d)}`;
   const c = $("#cross"), m = $("#mark"); if (c){ c.setAttribute("x1", p.x); c.setAttribute("x2", p.x); m.setAttribute("cx", p.x); m.setAttribute("cy", p.y); }
 }
-function chart(rows, key){
+function chart(rows, key, fmt = fmtNum){
   const W = 340, H = 190, L = 40, R = 16, T = 14, B = 26;
   const vs = rows.map(r => r[key]), t0 = +parseIso(rows[0].d), t1 = +parseIso(rows[rows.length-1].d);
   let lo = Math.min(...vs), hi = Math.max(...vs);
@@ -372,7 +379,7 @@ function chart(rows, key){
   const X = d => t1 === t0 ? (L + W - R)/2 : L + 6 + (+parseIso(d) - t0) * (W-L-R-6) / (t1-t0), Y = v => T + (hi-v)*(H-T-B)/(hi-lo);
   chartPts = rows.map(r => ({x:X(r.d), y:Y(r[key]), v:r[key], d:r.d}));
   let g = "";
-  for (let v = lo; v <= hi + st/100; v += st) g += `<line x1="${L}" x2="${W-R}" y1="${Y(v)}" y2="${Y(v)}" stroke="#252840"/><text x="${L-6}" y="${Y(v)+4}" text-anchor="end">${fmtNum(v)}</text>`;
+  for (let v = lo; v <= hi + st/100; v += st) g += `<line x1="${L}" x2="${W-R}" y1="${Y(v)}" y2="${Y(v)}" stroke="#252840"/><text x="${L-6}" y="${Y(v)+4}" text-anchor="end">${fmt(v)}</text>`;
   const dots = chartPts.length <= 30 ? chartPts.map(p => `<circle cx="${p.x}" cy="${p.y}" r="4" fill="#00E5FF" stroke="#11121C" stroke-width="2"/>`).join("") : "";
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Line chart, ${rows.length} sessions. Every value is in the table below.">${g}
     <line id="cross" y1="${T}" y2="${H-B}" stroke="#565A7A"/>
@@ -403,6 +410,7 @@ function openSheet(s){
   const w = DB.plan.workouts[s.w];
   let h = "";
   if (s.kind === "create") h = creatorHtml(s);
+  else if (s.kind === "swim") h = swimHtml(s);
   else if (s.kind === "workout"){
     h = `<h2>${w ? "Edit workout" : "New workout"}</h2><label class="lbl" for="wName">Name</label><input class="txt" id="wName" maxlength="60" value="${esc(w ? w.name : "")}">
       <label class="lbl" for="wFin">Finisher or notes (optional)</label><textarea class="txt" id="wFin" maxlength="600">${esc(w ? w.finisher || "" : "")}</textarea>
@@ -428,7 +436,7 @@ function openSheet(s){
   }
   const el = document.createElement("div"); el.id = "sheet"; el.className = "sheet-wrap";
   el.innerHTML = `<div class="wm-sheet" role="dialog" aria-modal="true">${h}<button class="btn ghost wide" data-s="cancel">Cancel</button></div>`;
-  el.addEventListener("click", onSheet); document.body.appendChild(el); document.body.style.overflow = "hidden";
+  el.addEventListener("click", onSheet); el.addEventListener("input", swimPreview); document.body.appendChild(el); swimPreview(); document.body.style.overflow = "hidden";
 }
 function placeEx(id){
   const l = DB.plan.workouts[sheet.w].ex;
@@ -437,7 +445,7 @@ function placeEx(id){
 }
 function onSheet(ev){
   if (ev.target.id === "sheet") return closeSheet();
-  if (creatorTap(ev.target)) return;
+  if (creatorTap(ev.target) || swimTap(ev.target)) return;
   const p = ev.target.closest("[data-pick]");
   if (p){ placeEx(p.dataset.pick); return planSaved("Plan updated"); }
   const b = ev.target.closest("[data-s]"); if (!b) return;
@@ -485,12 +493,12 @@ function renderMore(){
     <li>Lift in about 1 second, lower in about 3.</li><li>Rest 60–90 seconds between sets, 2 minutes after the big lifts.</li><li>Stop if something hurts, and get it checked if it keeps hurting.</li></ul></div>
   <div class="card"><h2>Backup</h2><div class="muted small">${esc(backupStatus())}</div><div class="row" style="margin-top:10px"><button class="btn" data-act="backup" style="flex:1">Save backup</button><button class="btn ghost" data-act="restore" style="flex:1">Restore</button></div></div>
   <div class="card"><h2>Mobility demos</h2>${MOBILITY_LINKS.map(([n,q]) => `<a class="link" target="_blank" rel="noopener" href="${YT(q)}"><span>${esc(n)}</span><span class="go">Demo ▶</span></a>`).join("")}</div>
-  <p class="muted small" style="text-align:center">Version 1.2 · your data stays on this phone</p>`;
+  <p class="muted small" style="text-align:center">Version 1.3 · your data stays on this phone</p>`;
 }
 
 /* ===================== BACKUP ===================== */
 function backupDue(){
-  if (loggedDates().length < 2) return false;
+  if (new Set(loggedDates().concat(DB.swims.map(s => s.d))).size < 2) return false;
   return !DB.lastBackup || Date.now() - new Date(DB.lastBackup) > 14 * 86400000;
 }
 function backupStatus(){
@@ -540,6 +548,10 @@ $("#main").addEventListener("click", e => {
   else if (d.act === "progback"){ progEx = null; render(); }
   else if (d.act === "create") openSheet({kind:"create", step:1, days:[1,2,4,5,6], size:"full"});
   else if (d.act === "undoplan"){ if (confirm("Go back to the plan you had before? Everything logged is kept.")){ undoPlan(); planSaved("Previous plan restored"); scrollTo(0, 0); } }
+  else if (d.act === "swim") openSheet({kind:"swim", date:tab === "today" ? viewDate : todayIso()});
+  else if (d.swim) openSheet({kind:"swim", id:d.swim});
+  else if (d.swplace){ swimPlace = d.swplace; const y = scrollY; renderSwims(); scrollTo(0, y); }
+  else if (d.swmetric){ swimMetric = d.swmetric; const y = scrollY; renderSwims(); scrollTo(0, y); }
   else if (d.act === "addworkout") openSheet({kind:"workout"});
   else if (d.wedit) openSheet({kind:"workout", w:d.wedit});
   else if (d.prog){ progEx = d.prog; render(); }

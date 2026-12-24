@@ -50,6 +50,7 @@ const DEFAULT_WORKOUTS = {
 };
 const DEFAULT_WEEK = ["rest","lowerA","upperA","walk","lowerB","walk","upperB"]; // index 0 = Sunday
 const OFFDAYS = {
+  swim:{name:"Swim", note:"Log your distance and time when you're done. A few minutes of mobility helps your shoulders."},
   walk:{name:"Walk + mobility", note:"30–45 minute walk (hills if you have them) plus the 10-minute mobility flow."},
   rest:{name:"Rest day", note:"Walk anywhere you like, and do the mobility flow if you feel stiff."}
 };
