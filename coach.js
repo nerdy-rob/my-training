@@ -455,7 +455,7 @@ function tick(){
     if (n <= 3 && n > 0 && !R.said["c"+n]){ R.said["c"+n] = 1; beep(iv.work ? 880 : 660, 100); }
     if (left <= 0){
       if (iv.work && iv.lastOfRound){
-        const st = step(); logOf(st.id, iv.round).done = true; touchSession(W.date); save();
+        const st = step(); logOf(st.id, iv.round).done = true; DB.unsaved = true; touchSession(W.date); save();
         updateBar();
       }
       R.ii++; R.t0 += iv.d * 1000; R.said = {};
@@ -632,7 +632,7 @@ function saveSet(){
   s.done = true;
   if (!e.bw) s.kg = fmtNum(num(W.kg)); else delete s.kg;
   s.reps = fmtNum(num(W.reps));
-  touchSession(W.date); save();
+  DB.unsaved = true; touchSession(W.date); save();
   const v = num(s[key]), unit = e.bw ? e.unit : "kg";
   const today = Math.max(0, ...doneSets(W.date, st.id).filter(q => q !== s).map(q => num(q[key]) || 0));
   if (best > 0 && v > best && v > today){
@@ -692,7 +692,7 @@ function act(a, b){
     case "exit":
       if (confirm("Leave workout mode? Sets you've saved are kept.")) close();
       break;
-    case "close": close(); break;
+    case "close": { const any = totals().done > 0; close(); if (any) askBackup(); break; }
     case "settings": readInputs(); W.settings = !W.settings; if (W.view === "run") drawRun(document.getElementById("wm")); else draw(); break;
     case "warmdone": { const X = DB.extras[W.date] = DB.extras[W.date] || {}; X.warmup = true; save(); say("Warm-up done. Let's lift.", true); next(false); break; }
     case "warmskip": next(false); break;

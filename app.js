@@ -8,6 +8,7 @@ let DB, EX = {};
    DB.sess[date]  = what the workout looked like that day {w, ex, sets, deload}, so later plan edits don't rewrite history
    DB.swap[date]  = a different workout chosen for that day
    DB.extras[date] = {warmup, finisher, walk, flow}
+   DB.unsaved = true when something was logged after the last backup
    DB.swims = list of swims, see swim.js
    DB.plan = {ex, workouts, week} */
 function normalise(d){
@@ -206,7 +207,7 @@ function renderToday(){
   const chk = (k, lbl) => `<label class="chk${extras[k]?" got":""}"><input type="checkbox" data-extra="${k}"${extras[k]?" checked":""}><span>${lbl}</span></label>`;
   let h = "";
   if (isToday && !isStandalone()) h += installCard();
-  else if (isToday && backupDue()) h += `<div class="card nudge"><div class="row"><div style="flex:1"><b>Back up your progress</b><div class="muted small">${esc(backupStatus())}</div></div><button class="btn" data-act="backup">Save</button></div></div>`;
+  else if (isToday && !midWorkout() && (backupDue() || DB.unsaved)) h += `<div class="card nudge"><div class="row"><div style="flex:1"><b>${DB.unsaved ? "Back up your latest session" : "Back up your progress"}</b><div class="muted small">${esc(backupStatus())}</div></div><button class="btn" data-act="backup">Save</button></div></div>`;
 
   h += `<div class="card"><div class="row"><h2 style="flex:1">${esc(ses.type)}</h2>`;
   if (ses.ex.length){
@@ -270,11 +271,12 @@ function completeSet(id, i){
     const other = Math.max(0, ...doneSets(viewDate, id).filter(s => s !== st).map(s => num(s[k]) || 0));
     if (!st.done && best > 0 && num(st[k]) > best && num(st[k]) > other) toast(`New personal best: ${st[k]} ${e.bw ? e.unit : "kg"} 🏆`);
   }
+  if (!st.done) DB.unsaved = true;
   st.done = true; touchSession(viewDate); save();
   return "";
 }
 function onTick(b){
-  const {ex:id, i} = b.dataset, st = setLog(viewDate, id, i);
+  const {ex:id, i} = b.dataset, st = setLog(viewDate, id, i), before = allDone(viewDate);
   if (st.done){ st.done = false; save(); }
   else {
     const miss = completeSet(id, i);
@@ -284,13 +286,15 @@ function onTick(b){
     }
   }
   refreshSets(id);
+  if (!before && allDone(viewDate)) askBackup();
 }
 function onSetChange(n){
-  const {ex:id, i, k} = n.dataset, st = setLog(viewDate, id, i), v = num(n.value);
+  const {ex:id, i, k} = n.dataset, st = setLog(viewDate, id, i), v = num(n.value), before = allDone(viewDate);
   st[k] = v == null ? "" : fmtNum(v); n.value = st[k];
   if (st.reps && num(st.reps) > 0) { if (completeSet(id, i)) st.done = false; }
   else if (k === "reps") st.done = false;
   save(); refreshSets(id);
+  if (!before && allDone(viewDate)) askBackup();
 }
 
 /* ===================== PROGRESS ===================== */
@@ -411,6 +415,7 @@ function openSheet(s){
   let h = "";
   if (s.kind === "create") h = creatorHtml(s);
   else if (s.kind === "swim") h = swimHtml(s);
+  else if (s.kind === "backup") h = `<h2>Session logged. Back it up?</h2><p class="muted" style="margin:4px 0 0">Your log only lives on this phone. Tap Save backup, then <b>Save to Files</b>, and choose iCloud Drive. Each backup has everything in it, so you can delete the older ones.</p><button class="btn wide" data-s="backup">Save backup</button>`;
   else if (s.kind === "workout"){
     h = `<h2>${w ? "Edit workout" : "New workout"}</h2><label class="lbl" for="wName">Name</label><input class="txt" id="wName" maxlength="60" value="${esc(w ? w.name : "")}">
       <label class="lbl" for="wFin">Finisher or notes (optional)</label><textarea class="txt" id="wFin" maxlength="600">${esc(w ? w.finisher || "" : "")}</textarea>
@@ -435,7 +440,7 @@ function openSheet(s){
     if (s.kind === "edit") h += `<div class="two"><button class="btn ghost wide" data-s="up">Move up</button><button class="btn ghost wide" data-s="down">Move down</button></div><button class="btn ghost wide" data-s="swap">Swap for another</button><button class="btn danger wide" data-s="remove">Remove from this workout</button><p class="muted small">Removing or swapping keeps everything already logged.</p>`;
   }
   const el = document.createElement("div"); el.id = "sheet"; el.className = "sheet-wrap";
-  el.innerHTML = `<div class="wm-sheet" role="dialog" aria-modal="true">${h}<button class="btn ghost wide" data-s="cancel">Cancel</button></div>`;
+  el.innerHTML = `<div class="wm-sheet" role="dialog" aria-modal="true">${h}<button class="btn ghost wide" data-s="cancel">${s.kind === "backup" ? "Not now" : "Cancel"}</button></div>`;
   el.addEventListener("click", onSheet); el.addEventListener("input", swimPreview); document.body.appendChild(el); swimPreview(); document.body.style.overflow = "hidden";
 }
 function placeEx(id){
@@ -451,6 +456,7 @@ function onSheet(ev){
   const b = ev.target.closest("[data-s]"); if (!b) return;
   const s = sheet, l = (DB.plan.workouts[s.w] || {ex:[]}).ex, a = b.dataset.s, i = l.indexOf(s.id);
   if (a === "cancel") closeSheet();
+  else if (a === "backup"){ closeSheet(); saveBackup(); }
   else if (a === "wsave"){
     const name = $("#wName").value.trim(), finisher = $("#wFin").value.trim(); if (!name) return toast("Give it a name");
     if (s.w) Object.assign(DB.plan.workouts[s.w], {name, finisher}); else DB.plan.workouts["w" + Date.now()] = {name, finisher, ex:[]};
@@ -493,10 +499,18 @@ function renderMore(){
     <li>Lift in about 1 second, lower in about 3.</li><li>Rest 60–90 seconds between sets, 2 minutes after the big lifts.</li><li>Stop if something hurts, and get it checked if it keeps hurting.</li></ul></div>
   <div class="card"><h2>Backup</h2><div class="muted small">${esc(backupStatus())}</div><div class="row" style="margin-top:10px"><button class="btn" data-act="backup" style="flex:1">Save backup</button><button class="btn ghost" data-act="restore" style="flex:1">Restore</button></div></div>
   <div class="card"><h2>Mobility demos</h2>${MOBILITY_LINKS.map(([n,q]) => `<a class="link" target="_blank" rel="noopener" href="${YT(q)}"><span>${esc(n)}</span><span class="go">Demo ▶</span></a>`).join("")}</div>
-  <p class="muted small" style="text-align:center">Version 1.3 · your data stays on this phone</p>`;
+  <p class="muted small" style="text-align:center">Version 1.4 · your data stays on this phone</p>`;
 }
 
 /* ===================== BACKUP ===================== */
+const allDone = date => { const c = countSets(sessionFor(date), date); return c.total > 0 && c.done === c.total; };
+const midWorkout = () => { const t = todayIso(), c = countSets(sessionFor(t), t); return c.done > 0 && c.done < c.total; };
+/* Asked at the end of every workout and swim. "Not now" leaves a reminder on Today until she saves one */
+function askBackup(){
+  if (!DB.unsaved) return;
+  const y = scrollY; render(); scrollTo(0, y);
+  openSheet({kind:"backup"});
+}
 function backupDue(){
   if (new Set(loggedDates().concat(DB.swims.map(s => s.d))).size < 2) return false;
   return !DB.lastBackup || Date.now() - new Date(DB.lastBackup) > 14 * 86400000;
@@ -507,11 +521,11 @@ function backupStatus(){
   return "Last backup: " + (n < 1 ? "today" : n === 1 ? "yesterday" : n + " days ago") + ".";
 }
 async function saveBackup(){
-  const f = new File([JSON.stringify(Object.assign({}, DB, {app:"mytraining", exportedAt:new Date().toISOString()}))], `training-backup-${todayIso()}.json`, {type:"application/json"});
+  const f = new File([JSON.stringify(Object.assign({}, DB, {unsaved:undefined, app:"mytraining", exportedAt:new Date().toISOString()}))], `training-backup-${todayIso()}.json`, {type:"application/json"});
   try {
     if (navigator.canShare && navigator.canShare({files:[f]}) && /iPhone|iPad|Macintosh/.test(navigator.userAgent)) await navigator.share({files:[f]});
     else { const a = document.createElement("a"); a.href = URL.createObjectURL(f); a.download = f.name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
-    DB.lastBackup = new Date().toISOString(); save(); toast("Backup saved"); render();
+    DB.lastBackup = new Date().toISOString(); delete DB.unsaved; save(); toast("Backup saved"); render();
   } catch(e){ if (e.name !== "AbortError") toast("Backup not saved"); }
 }
 function restoreBackup(){

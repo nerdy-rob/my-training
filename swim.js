@@ -85,7 +85,8 @@ function swimTap(t){
       else if (p && v.dist >= PACE_MIN && paces.length && p < Math.min(...paces)) msg = `Your fastest ${v.place} pace yet 🏆`;
     }
     if (s.id) Object.assign(DB.swims.find(x => x.id === s.id), v); else DB.swims.push(Object.assign({id:"s" + Date.now()}, v));
-    swimDone(msg);
+    DB.unsaved = true; swimDone(msg);
+    if (!s.id) askBackup();
   }
   return true;
 }
