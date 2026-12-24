@@ -485,7 +485,7 @@ function renderMore(){
     <li>Lift in about 1 second, lower in about 3.</li><li>Rest 60–90 seconds between sets, 2 minutes after the big lifts.</li><li>Stop if something hurts, and get it checked if it keeps hurting.</li></ul></div>
   <div class="card"><h2>Backup</h2><div class="muted small">${esc(backupStatus())}</div><div class="row" style="margin-top:10px"><button class="btn" data-act="backup" style="flex:1">Save backup</button><button class="btn ghost" data-act="restore" style="flex:1">Restore</button></div></div>
   <div class="card"><h2>Mobility demos</h2>${MOBILITY_LINKS.map(([n,q]) => `<a class="link" target="_blank" rel="noopener" href="${YT(q)}"><span>${esc(n)}</span><span class="go">Demo ▶</span></a>`).join("")}</div>
-  <p class="muted small" style="text-align:center">Version 1.1 · your data stays on this phone</p>`;
+  <p class="muted small" style="text-align:center">Version 1.2 · your data stays on this phone</p>`;
 }
 
 /* ===================== BACKUP ===================== */
@@ -570,4 +570,12 @@ document.addEventListener("visibilitychange", () => {
 
 load(); render();
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+/* Updates: check when the app opens or comes back, and switch over only when nothing is in progress */
+if ("serviceWorker" in navigator){
+  const sw = navigator.serviceWorker;
+  let had = !!sw.controller, updated = false;
+  const busy = () => (window.WM && WM.isOpen()) || !!sheet || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+  const apply = () => { if (updated && !busy()){ updated = false; location.reload(); } };
+  sw.addEventListener("controllerchange", () => { if (had) updated = true; had = true; apply(); });
+  sw.register("sw.js").then(reg => document.addEventListener("visibilitychange", () => { if (!document.hidden){ apply(); reg.update().catch(() => {}); } })).catch(() => {});
+}
